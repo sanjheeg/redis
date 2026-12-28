@@ -5,6 +5,23 @@ use std::collections::HashMap;
 
 const LISTENER: Token = Token(0);
 
+
+fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
+    let stripped = input.strip_prefix(&[prefix])?;
+
+    let first_occur = input.windows(2).position(|window| window == b"\r\n")?;
+
+    // contains bytes representing "1". convert to string "1" . convert to 1
+    let num_bytes_sliced = &stripped[..firstOccur];
+    let num_bytes_str = std::str::from_utf8(number_bytes).ok()?;
+    let num_bytes: usize = number_str.parse().ok()?;
+
+    let remaining = &stripped[first_occur+2..];
+    Some((number, remaining))
+
+}
+
+
 fn main() -> io::Result<()> {
     let mut poll = Poll::new()?;
     let mut events = Events::with_capacity(128);
@@ -68,6 +85,8 @@ fn main() -> io::Result<()> {
                                 }
                                 Ok(n) => {
                                     // Print the received message
+                                    let request = String::from_utf8_lossy(&buffer[..n]);
+                                    println!("{:?}", request);
                                     stream.write_all(b"+PONG\r\n").unwrap();
                                 }
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
