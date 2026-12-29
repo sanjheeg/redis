@@ -6,6 +6,16 @@ use std::collections::HashMap;
 const LISTENER: Token = Token(0);
 
 
+// encode a message into a RESP response
+fn encode_bulk_string(value: &[u8]) -> Vec<u8> {
+    let mut response = format!("${}\r\n", value.len()).into_bytes();
+
+    response.extend_from_slice(value);
+    response.extend_from_slice(b"\r\n");
+
+    response
+}
+
 // returns tuple containing number of elements and remaining string 
 fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let stripped = input.strip_prefix(&[prefix])?;
@@ -58,12 +68,7 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> 
 
     [command, message] if command.eq_ignore_ascii_case(b"ECHO") => {
         // Handle ECHO
-        let mut response = format!("${}\r\n", message.len()).into_bytes();
-
-        response.extend_from_slice(message);
-        response.extend_from_slice(b"\r\n");
-
-        response
+        encode_bulk_string(message)
     }
 
     [command, key, value] if command.eq_ignore_ascii_case(b"SET") => {
@@ -76,11 +81,7 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> 
         // Handle GET
         match store.get(*key) {
             Some(assigned) => {
-                let mut response = format!("${}\r\n", assigned.len()).into_bytes();
-
-                response.extend_from_slice(assigned);
-                response.extend_from_slice(b"\r\n");
-                response
+                encode_bulk_string(assigned)
             }
             None => {
                 b"$-1\r\n".to_vec()
