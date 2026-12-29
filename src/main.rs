@@ -6,6 +6,7 @@ use std::collections::HashMap;
 const LISTENER: Token = Token(0);
 
 
+// returns tuple containing number of elements and remaining string 
 fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let stripped = input.strip_prefix(&[prefix])?;
 
@@ -19,6 +20,31 @@ fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let remaining = &stripped[first_occur+2..];
     Some((number, remaining))
 
+}
+
+// returns tuple containing two byte slices: 1) extracted message; 2) remaining
+fn read_bulk_string(input: &[u8]) -> Option<(&[u], &[u8])> {
+    let (length, remaining) = read_header(input, b'$')?;
+    let message = remaining.get(..length)?;
+    let remaining = remaining[length..].strip_prefix(b"\r\n")?;
+
+    Some((message, remaining))    
+}
+
+// takes a RESP string and returns a tuple containing the vector of each command and the remaining bytes 
+// remaining bytes is empty if there is only one command in the command string 
+fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
+    let (mut num_elements, mut remaining) = read_header(input, b'*')?;
+
+    let mut elements = Vec::new();
+t
+    for _ in 0..num_elements {
+        let (element, rest) = read_bulk_string(input)
+        elements.push(element);
+        remaining = rest;
+    }
+    
+    Some((elements, remaining))
 }
 
 
