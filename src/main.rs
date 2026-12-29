@@ -49,7 +49,7 @@ fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
 
 
 
-fn handle_command(elements: &[&[u8]]) -> Vec<u8> {
+fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
     match elements {
     [command] if command.eq_ignore_ascii_case(b"PING") => {
         // Handle PING
@@ -64,6 +64,28 @@ fn handle_command(elements: &[&[u8]]) -> Vec<u8> {
         response.extend_from_slice(b"\r\n");
 
         response
+    }
+
+    [command, key, value] if command.eq_ignore_ascii_case(b"SET") => {
+        // Handle SET
+        store.insert(key.to_vec(), value.to_vec());
+        b"+OK\r\n".to_vec()
+    }
+
+    [command, key] if command.eq_ignore_ascii_case(b"GET") => {
+        // Handle GET
+        match store.get(*key) {
+            Some(assigned) => {
+                let mut response = format!("${}\r\n", assigned.len()).into_bytes();
+
+                response.extend_from_slice(assigned);
+                response.extend_from_slice(b"\r\n");
+                response
+            }
+            None => {
+                b"$-1\r\n".to_vec()
+            }
+        }
     }
 
     _ => {
@@ -90,6 +112,7 @@ fn main() -> io::Result<()> {
     )?;
 
     let mut clients: HashMap<Token, TcpStream> = HashMap::new();
+    let mut store: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
     let mut next_token = 1;
 
     loop {
@@ -142,7 +165,7 @@ fn main() -> io::Result<()> {
                                     let mut input = &buffer[..n];
 
                                     while let Some((elements, remaining)) = parse_command(input) {
-                                        let response = handle_command(&elements);
+                                        let response = handle_command(&elements, &mut store);
                                         stream.write_all(&response).unwrap();
                                         input = remaining;
                                     }
