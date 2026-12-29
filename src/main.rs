@@ -18,7 +18,7 @@ fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let num_bytes: usize = num_bytes_str.parse().ok()?;
 
     let remaining = &stripped[first_occur+2..];
-    Some((number, remaining))
+    Some((num_bytes, remaining))
 
 }
 
@@ -39,13 +39,14 @@ fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
     let mut elements = Vec::new();
 
     for _ in 0..num_elements {
-        let (element, rest) = read_bulk_string(input)?;
+        let (element, rest) = read_bulk_string(remaining)?;
         elements.push(element);
         remaining = rest;
     }
     
     Some((elements, remaining))
 }
+
 
 
 fn handle_command(elements: &[&[u8]]) -> Vec<u8> {
@@ -57,12 +58,12 @@ fn handle_command(elements: &[&[u8]]) -> Vec<u8> {
 
     [command, message] if command.eq_ignore_ascii_case(b"ECHO") => {
         // Handle ECHO
-        let input = &buffer[..n];
+        let mut response = format!("${}\r\n", message.len()).into_bytes();
 
-        if let Some((elements, remaining)) = parse_command(input) {
-            let response = handle_command(&elements);
-            stream.write_all(&response).unwrap();
-        }
+        response.extend_from_slice(message);
+        response.extend_from_slice(b"\r\n");
+
+        response
     }
 
     _ => {
@@ -138,10 +139,12 @@ fn main() -> io::Result<()> {
                                 }
                                 Ok(n) => {
                                     // Print the received message
-                                    let request = String::from_utf8_lossy(&buffer[..n]);
-                                    println!("{:?}", request);
-                                    
-                                    stream.write_all(b"+PONG\r\n").unwrap();
+                                    let input = &buffer[..n];
+
+                                    if let Some((elements, remaining)) = parse_command(input) {
+                                        let response = handle_command(&elements);
+                                        stream.write_all(&response).unwrap();
+                                    }
                                 }
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                                     // Client is still connected but has nothing else to send
