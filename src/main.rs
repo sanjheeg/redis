@@ -10,12 +10,12 @@ const LISTENER: Token = Token(0);
 fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let stripped = input.strip_prefix(&[prefix])?;
 
-    let first_occur = input.windows(2).position(|window| window == b"\r\n")?;
+    let first_occur = stripped.windows(2).position(|window| window == b"\r\n")?;
 
     // contains bytes representing "1". convert to string "1" . convert to 1
-    let num_bytes_sliced = &stripped[..firstOccur];
-    let num_bytes_str = std::str::from_utf8(number_bytes).ok()?;
-    let num_bytes: usize = number_str.parse().ok()?;
+    let num_bytes_sliced = &stripped[..first_occur];
+    let num_bytes_str = std::str::from_utf8(num_bytes_sliced).ok()?;
+    let num_bytes: usize = num_bytes_str.parse().ok()?;
 
     let remaining = &stripped[first_occur+2..];
     Some((number, remaining))
@@ -23,7 +23,7 @@ fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
 }
 
 // returns tuple containing two byte slices: 1) extracted message; 2) remaining
-fn read_bulk_string(input: &[u8]) -> Option<(&[u], &[u8])> {
+fn read_bulk_string(input: &[u8]) -> Option<(&[u8], &[u8])> {
     let (length, remaining) = read_header(input, b'$')?;
     let message = remaining.get(..length)?;
     let remaining = remaining[length..].strip_prefix(b"\r\n")?;
@@ -34,17 +34,44 @@ fn read_bulk_string(input: &[u8]) -> Option<(&[u], &[u8])> {
 // takes a RESP string and returns a tuple containing the vector of each command and the remaining bytes 
 // remaining bytes is empty if there is only one command in the command string 
 fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
-    let (mut num_elements, mut remaining) = read_header(input, b'*')?;
+    let (num_elements, mut remaining) = read_header(input, b'*')?;
 
     let mut elements = Vec::new();
-t
+
     for _ in 0..num_elements {
-        let (element, rest) = read_bulk_string(input)
+        let (element, rest) = read_bulk_string(input)?;
         elements.push(element);
         remaining = rest;
     }
     
     Some((elements, remaining))
+}
+
+
+fn handle_command(elements: &[&[u8]]) -> Vec<u8> {
+    match elements {
+    [command] if command.eq_ignore_ascii_case(b"PING") => {
+        // Handle PING
+        b"+PONG\r\n".to_vec()
+    }
+
+    [command, message] if command.eq_ignore_ascii_case(b"ECHO") => {
+        // Handle ECHO
+        let input = &buffer[..n];
+
+        if let Some((elements, remaining)) = parse_command(input) {
+            let response = handle_command(&elements);
+            stream.write_all(&response).unwrap();
+        }
+    }
+
+    _ => {
+        // Handle unsupported commands or arguments
+        b"-ERR unknown command or wrong number of arguments\r\n".to_vec()
+    }
+}
+
+
 }
 
 
@@ -113,6 +140,7 @@ fn main() -> io::Result<()> {
                                     // Print the received message
                                     let request = String::from_utf8_lossy(&buffer[..n]);
                                     println!("{:?}", request);
+                                    
                                     stream.write_all(b"+PONG\r\n").unwrap();
                                 }
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
