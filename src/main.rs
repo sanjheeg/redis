@@ -139,11 +139,12 @@ fn main() -> io::Result<()> {
                                 }
                                 Ok(n) => {
                                     // Print the received message
-                                    let input = &buffer[..n];
+                                    let mut input = &buffer[..n];
 
-                                    if let Some((elements, remaining)) = parse_command(input) {
+                                    while let Some((elements, remaining)) = parse_command(input) {
                                         let response = handle_command(&elements);
                                         stream.write_all(&response).unwrap();
+                                        input = remaining;
                                     }
                                 }
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
