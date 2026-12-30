@@ -154,22 +154,40 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         b"+OK\r\n".to_vec()
     }
 
-    [command, key, value] if command.eq_ignore_ascii_case(b"RPUSH") => {
+    [command, key, values @ ..] if command.eq_ignore_ascii_case(b"RPUSH") => {
         // Handle RPUSH
-        if store.contains_key(*key) {
-            return b"-ERR existing keys not yet supported\r\n".to_vec();
+        match store.get_mut(*key) {
+            Some(entry) => {
+                match &mut entry.value {
+                    RedisValue::String(curr_str) => {
+                        // Value is a string
+                        b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
+                    }
+                    RedisValue::List(list) => {
+                        // Value is a list
+                        for value in values {
+                            list.push_back(value.to_vec());
+                        }
+                        encode_integer(list.len())
+                        
+                    }
+                }
+            }
+            None => {
+                // key doesn't exist
+                let mut elements = VecDeque::new();
+                elements.push_back(value.to_vec());
+                let elements_len = elements.len();
+                let entry = Entry {
+                    value: RedisValue::List(elements),
+                    expires_at: None,
+                };
+
+                store.insert(key.to_vec(), entry);
+                encode_integer(elements_len)
+            }
         }
-        let mut elements = VecDeque::new();
-        elements.push_back(value.to_vec());
-        let elements_len = elements.len();
-        let entry = Entry {
-            value: RedisValue::List(elements),
-            expires_at: None,
-        };
-
-        store.insert(key.to_vec(), entry);
-        encode_integer(elements_len)
-
+        
     }
 
     _ => {
