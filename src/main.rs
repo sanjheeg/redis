@@ -2,7 +2,7 @@ use mio::{Events, Interest, Poll, Token};
 use mio::net::{TcpListener, TcpStream};
 use std::io::{self, Read, Write};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Instant, Duration};
 
 const LISTENER: Token = Token(0);
 
@@ -90,13 +90,52 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
     [command, key] if command.eq_ignore_ascii_case(b"GET") => {
         // Handle GET
         match store.get(*key) {
-            Some(assigned) => {
-                encode_bulk_string(&assigned.value)
+            Some(entry) => {
+                if entry.expires_at.is_some_and(|expiration| expiration <= Instant::now()) {
+                    store.remove(*key);
+                    b"$-1\r\n".to_vec()
+                }
+                else {
+                    encode_bulk_string(&entry.value)
+                }
             }
             None => {
                 b"$-1\r\n".to_vec()
             }
         }
+    }
+
+    [command, key, value, expiry_token, time] if command.eq_ignore_ascii_case(b"SET") => {
+        // Handle SET with expiry 
+
+        //convert time to integer
+        let Ok(time_str) = std::str::from_utf8(time) else {
+            return b"-ERR invalid expire time\r\n".to_vec();
+        };
+        let Ok(time) = time_str.parse::<u64>() else {
+            return b"-ERR invalid expire time\r\n".to_vec();
+        };
+           
+        let now = Instant::now();
+        let duration = match *expiry_token {
+            token if token.eq_ignore_ascii_case(b"PX") => {
+                Duration::from_millis(time)
+            }
+            token if token.eq_ignore_ascii_case(b"EX") => {
+                Duration::from_secs(time)
+            }
+            _ => return b"-ERR syntax error\r\n".to_vec(),
+        };
+
+        let expiration = now + duration;
+
+        let entry = Entry {
+            value: value.to_vec(),
+            expires_at: Some(expiration),
+        };
+
+        store.insert(key.to_vec(), entry);
+        b"+OK\r\n".to_vec()
     }
 
     _ => {
