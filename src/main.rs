@@ -1,18 +1,27 @@
 use mio::{Events, Interest, Poll, Token};
 use mio::net::{TcpListener, TcpStream};
 use std::io::{self, Read, Write};
-use std::collections::HashMap;
+use std::collections::{VecDeque, HashMap};
 use std::time::{Instant, Duration};
 
 const LISTENER: Token = Token(0);
 
+enum RedisValue {
+    String(Vec<u8>),
+    List(VecDeque<Vec<u8>>),
+}
+
 struct Entry {
-    value: Vec<u8>,
+    value: RedisValue,
     expires_at: Option<Instant>,
 }
 
+// encode an integer into a RESP response
+fn encode_integer(value: usize) -> Vec<u8> {
+    format!(":{}\r\n", value).into_bytes()
+}
 
-// encode a message into a RESP response
+// encode a string into a RESP response
 fn encode_bulk_string(value: &[u8]) -> Vec<u8> {
     let mut response = format!("${}\r\n", value.len()).into_bytes();
 
@@ -80,7 +89,7 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
     [command, key, value] if command.eq_ignore_ascii_case(b"SET") => {
         // Handle SET
         let entry = Entry {
-            value: value.to_vec(),
+            value: RedisValue::String(value.to_vec()),
             expires_at: None,
         };
         store.insert(key.to_vec(), entry);
@@ -96,7 +105,14 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
                     b"$-1\r\n".to_vec()
                 }
                 else {
-                    encode_bulk_string(&entry.value)
+                    match &entry.value {
+                        RedisValue::String(value) => {
+                            encode_bulk_string(value)
+                        }
+                        RedisValue::List(_) => {
+                            b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
+                        }
+                    }
                 }
             }
             None => {
@@ -130,12 +146,17 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         let expiration = now + duration;
 
         let entry = Entry {
-            value: value.to_vec(),
+            value: RedisValue::String(value.to_vec()),
             expires_at: Some(expiration),
         };
 
         store.insert(key.to_vec(), entry);
         b"+OK\r\n".to_vec()
+    }
+
+    [command, list, value] if command.eq_ignore_ascii_case(b"RPUSH") => {
+        // Handle RPUSH
+        
     }
 
     _ => {
