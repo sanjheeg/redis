@@ -2,8 +2,14 @@ use mio::{Events, Interest, Poll, Token};
 use mio::net::{TcpListener, TcpStream};
 use std::io::{self, Read, Write};
 use std::collections::HashMap;
+use std::time::Instant;
 
 const LISTENER: Token = Token(0);
+
+struct Entry {
+    value: Vec<u8>,
+    expires_at: Option<Instant>,
+}
 
 
 // encode a message into a RESP response
@@ -59,7 +65,7 @@ fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
 
 
 
-fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
+fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Vec<u8> {
     match elements {
     [command] if command.eq_ignore_ascii_case(b"PING") => {
         // Handle PING
@@ -73,7 +79,11 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> 
 
     [command, key, value] if command.eq_ignore_ascii_case(b"SET") => {
         // Handle SET
-        store.insert(key.to_vec(), value.to_vec());
+        let entry = Entry {
+            value: value.to_vec(),
+            expires_at: None,
+        };
+        store.insert(key.to_vec(), entry);
         b"+OK\r\n".to_vec()
     }
 
@@ -81,7 +91,7 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Vec<u8>>) -> 
         // Handle GET
         match store.get(*key) {
             Some(assigned) => {
-                encode_bulk_string(assigned)
+                encode_bulk_string(&assigned.value)
             }
             None => {
                 b"$-1\r\n".to_vec()
@@ -113,7 +123,7 @@ fn main() -> io::Result<()> {
     )?;
 
     let mut clients: HashMap<Token, TcpStream> = HashMap::new();
-    let mut store: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+    let mut store: HashMap<Vec<u8>, Entry> = HashMap::new();
     let mut next_token = 1;
 
     loop {
