@@ -154,9 +154,22 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         b"+OK\r\n".to_vec()
     }
 
-    [command, list, value] if command.eq_ignore_ascii_case(b"RPUSH") => {
+    [command, key, value] if command.eq_ignore_ascii_case(b"RPUSH") => {
         // Handle RPUSH
-        
+        if store.contains_key(*key) {
+            return b"-ERR existing keys not yet supported\r\n".to_vec();
+        }
+        let mut elements = VecDeque::new();
+        elements.push_back(value.to_vec());
+        let elements_len = elements.len();
+        let entry = Entry {
+            value: RedisValue::List(elements),
+            expires_at: None,
+        };
+
+        store.insert(key.to_vec(), entry);
+        encode_integer(elements_len)
+
     }
 
     _ => {
