@@ -176,7 +176,10 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
             None => {
                 // key doesn't exist
                 let mut elements = VecDeque::new();
-                elements.push_back(value.to_vec());
+                for value in values {
+                    elements.push_back(value.to_vec());
+                }
+                
                 let elements_len = elements.len();
                 let entry = Entry {
                     value: RedisValue::List(elements),
