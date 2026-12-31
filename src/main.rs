@@ -302,7 +302,6 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
                 encode_integer(elements_len)
             }
         }
-        
     }
 
     [command, key] if command.eq_ignore_ascii_case(b"LLEN") => {
@@ -323,6 +322,28 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
             }
         }
 
+    }
+
+    [command, key] if command.eq_ignore_ascii_case(b"LPOP") => {
+        // Handle LPOP
+        let Some(entry) = store.get_mut(*key) else {
+            return b"$-1\r\n".to_vec();
+        };
+        
+        let RedisValue::List(list) = &mut entry.value else {
+            return b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec();
+        };
+
+        let response = match list.pop_front() {
+            Some(first_element) => encode_bulk_string(&first_element),
+            None => b"$-1\r\n".to_vec(),
+        };
+
+        if list.is_empty() {
+            store.remove(*key);
+        }
+
+        response
     }
 
     _ => {
@@ -362,7 +383,7 @@ fn main() -> io::Result<()> {
                     // Someone wants to connect
                     loop {
                         match listener.accept() {
-                            Ok((mut stream, address)) => {
+                            Ok((mut stream, _address)) => {
                                 // assign client a token
                                 let client_token = Token(next_token);
                                 next_token += 1;
