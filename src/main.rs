@@ -266,6 +266,45 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         }
     }
 
+    [command, key, values @ ..] if command.eq_ignore_ascii_case(b"LPUSH") => {
+        // Handle LPUSH
+        match store.get_mut(*key) {
+            Some(entry) => {
+                match &mut entry.value {
+                    RedisValue::String(_) => {
+                        // Value is a string
+                        b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
+                    }
+                    RedisValue::List(list) => {
+                        // Value is a list
+                        for value in values {
+                            list.push_front(value.to_vec());
+                        }
+                        encode_integer(list.len())
+                        
+                    }
+                }
+            }
+            None => {
+                // key doesn't exist
+                let mut elements = VecDeque::new();
+                for value in values {
+                    elements.push_front(value.to_vec());
+                }
+                
+                let elements_len = elements.len();
+                let entry = Entry {
+                    value: RedisValue::List(elements),
+                    expires_at: None,
+                };
+
+                store.insert(key.to_vec(), entry);
+                encode_integer(elements_len)
+            }
+        }
+        
+    }
+
     _ => {
         // Handle unsupported commands or arguments
         b"-ERR unknown command or wrong number of arguments\r\n".to_vec()
