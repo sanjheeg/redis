@@ -305,6 +305,26 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         
     }
 
+    [command, key] if command.eq_ignore_ascii_case(b"LLEN") => {
+        // Handle LLEN
+        match store.get_mut(*key) {
+            Some(entry) => {
+                match &mut entry.value {
+                    RedisValue::String(_) => {
+                        b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
+                    }
+                    RedisValue::List(list) => {
+                        encode_integer(list.len())
+                    }
+                }
+            }
+            None => {
+                encode_integer(0)
+            }
+        }
+
+    }
+
     _ => {
         // Handle unsupported commands or arguments
         b"-ERR unknown command or wrong number of arguments\r\n".to_vec()
