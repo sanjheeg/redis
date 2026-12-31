@@ -31,6 +31,11 @@ fn encode_bulk_string(value: &[u8]) -> Vec<u8> {
     response
 }
 
+fn encode_start_array(value: usize) -> Vec<u8> {
+    format!("*{}\r\n", value).into_bytes()
+    
+}
+
 // returns tuple containing number of elements and remaining string 
 fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let stripped = input.strip_prefix(&[prefix])?;
@@ -70,6 +75,13 @@ fn parse_command(input: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
     }
     
     Some((elements, remaining))
+}
+
+fn parse_index(bytes: &[u8]) -> Option<usize> {
+    let string = std::str::from_utf8(bytes).ok()?;
+    let index = string.parse().ok()?;
+
+    Some(index)
 }
 
 
@@ -159,7 +171,7 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
         match store.get_mut(*key) {
             Some(entry) => {
                 match &mut entry.value {
-                    RedisValue::String(curr_str) => {
+                    RedisValue::String(_) => {
                         // Value is a string
                         b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
                     }
@@ -191,6 +203,60 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
             }
         }
         
+    }
+
+    [command, key, start_bytes, end_bytes] if command.eq_ignore_ascii_case(b"LRANGE") => { 
+        // Handle LRANGE
+        match store.get_mut(*key) {
+            Some(entry) => {
+                //let start = parse_index(start_bytes);
+                let Some(start) = parse_index(start_bytes) else {
+                    return b"-ERR invalid index\r\n".to_vec();
+                };
+                let Some(mut end) = parse_index(end_bytes) else {
+                    return b"-ERR invalid index\r\n".to_vec();
+                };
+
+                // if the start index is greater than or equal to the list's length, an empty array is returned.
+                // if the stop index is greater than or equal to the list's length, the stop index is treated as the last element.
+                // If the start index is greater than the stop index, an empty array is returned.
+                let mut list_len;
+
+                match &mut entry.value {
+                    RedisValue::String(_) => {
+                        b"*0\r\n".to_vec()
+                    }
+                    RedisValue::List(list) => {
+                        // Value is a list
+                        list_len = list.len();
+                        if start >= list_len {
+                            b"*0\r\n".to_vec()
+                        }
+                        else if start > end {
+                            b"*0\r\n".to_vec()
+                        }
+                        else {
+                            if end >= list_len {
+                                end = list_len-1;
+                            }
+                            // return all elements in that range
+                            let num_elements = end - start + 1;
+                            let mut return_message = encode_start_array(num_elements);
+                            for count in start..=end {
+                                if let Some(element) = list.get(count) {
+                                    return_message.extend(encode_bulk_string(element));
+                                }
+                            }
+                            return_message
+                        } 
+                    }
+                }
+            }
+
+            None => {
+                b"*0\r\n".to_vec()
+            }
+        }
     }
 
     _ => {
