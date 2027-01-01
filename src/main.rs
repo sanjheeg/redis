@@ -40,6 +40,15 @@ fn encode_start_array(value: usize) -> Vec<u8> {
     
 }
 
+fn encode_blpop_response(key: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut response = encode_start_array(2);
+
+    response.extend(encode_bulk_string(key));
+    response.extend(encode_bulk_string(value));
+
+    response
+}
+
 // returns tuple containing number of elements and remaining string 
 fn read_header(input: &[u8], prefix: u8) -> Option<(usize, &[u8])> {
     let stripped = input.strip_prefix(&[prefix])?;
@@ -88,6 +97,56 @@ fn parse_index(bytes: &[u8]) -> Option<i64> {
     Some(index)
 }
 
+
+fn try_blpop(store: &mut HashMap<Vec<u8>, Entry>, key: &[u8]) -> Option<Vec<u8>> {
+    // Attempt to address the BLOP received. Returns None if there is nothing to remove, or the encoded response if there is
+    let entry = store.get_mut(key)?;
+
+    // Check that the value is a list
+    let RedisValue::List(list) = &mut entry.value else {
+        return Some(
+            b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec()
+        );
+    };
+
+    // Remove the first element
+    let first_element = list.pop_front()?;
+
+    // Delete the key if the list is empty
+    if list.is_empty() {
+        store.remove(key);
+    }
+
+    // Return the key and removed element
+    Some(encode_blpop_response(key, &first_element))
+}
+
+fn dispatch_command(
+    elements: &[&[u8]],
+    store: &mut HashMap<Vec<u8>, Entry>,
+    waiting_clients: &mut HashMap<Vec<u8>, VecDeque<Token>>,
+    token: Token,
+) -> Option<Vec<u8>> {
+    match elements {
+        [command, key, _timeout] if command.eq_ignore_ascii_case(b"BLPOP") => {
+            // Handle BLPOP
+            // Element was available to pop 
+            if let Some(response) = try_blpop(store, key) {
+                return Some(response);
+            }
+
+            // Register the client as waiting
+            waiting_clients.entry(key.to_vec()).or_default().push_back(token);
+
+            None
+        }
+
+        _ => {
+            Some(handle_command(elements, store))
+        }
+    }
+
+}
 
 
 fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Vec<u8> {
@@ -410,6 +469,9 @@ fn main() -> io::Result<()> {
 
     let mut clients: HashMap<Token, TcpStream> = HashMap::new();
     let mut store: HashMap<Vec<u8>, Entry> = HashMap::new();
+
+    // waiting_clients -> (name of list, queue of clients waiting for that list)
+    let mut waiting_clients: HashMap<Vec<u8>, VecDeque<Token>> = HashMap::new();
     let mut next_token = 1;
 
     loop {
@@ -460,8 +522,13 @@ fn main() -> io::Result<()> {
                                     let mut input = &buffer[..n];
 
                                     while let Some((elements, remaining)) = parse_command(input) {
-                                        let response = handle_command(&elements, &mut store);
-                                        stream.write_all(&response).unwrap();
+                                        let response = dispatch_command(&elements, &mut store, &mut waiting_clients, token);
+                                        if let Some(response) = response {
+                                            stream.write_all(&response).unwrap();
+                                        }
+                                        else {
+                                            break;
+                                        }
                                         input = remaining;
                                     }
                                 }
