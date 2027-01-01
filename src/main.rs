@@ -5,6 +5,10 @@ use std::collections::{VecDeque, HashMap};
 use std::time::{Instant, Duration};
 
 const LISTENER: Token = Token(0);
+const NULL_BULK: &[u8] = b"$-1\r\n";
+const EMPTY_ARRAY: &[u8] = b"*0\r\n";
+
+const WRONG_TYPE: &[u8] = b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n";
 
 enum RedisValue {
     String(Vec<u8>),
@@ -338,6 +342,41 @@ fn handle_command(elements: &[&[u8]], store: &mut HashMap<Vec<u8>, Entry>) -> Ve
             Some(first_element) => encode_bulk_string(&first_element),
             None => b"$-1\r\n".to_vec(),
         };
+
+        if list.is_empty() {
+            store.remove(*key);
+        }
+
+        response
+    }
+
+    [command, key, remove_count] if command.eq_ignore_ascii_case(b"LPOP") => {
+        // Handle LPOP
+        let Some(entry) = store.get_mut(*key) else {
+            return b"$-1\r\n".to_vec();
+        };
+        
+        let RedisValue::List(list) = &mut entry.value else {
+            return b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n".to_vec();
+        };
+
+        let Some(mut remove_count) = parse_index(remove_count) else {
+            return b"-ERR invalid index\r\n".to_vec();
+        };
+
+        let list_len = list.len() as i64;
+
+        if remove_count > list_len {
+            remove_count = list_len;
+        }
+
+        let mut response = encode_start_array(remove_count as usize);
+
+        for _ in 0..remove_count {
+            if let Some(element) = list.pop_front() {
+                response.extend(encode_bulk_string(&element));
+            }
+        }       
 
         if list.is_empty() {
             store.remove(*key);
